@@ -59,6 +59,38 @@ def _sb_to_pct(x: float, y: float) -> tuple[float, float]:
     return round(x / _SB_W * 100, 1), round(y / _SB_H * 100, 1)
 
 
+def _sb_to_fifa(x: float, y: float) -> tuple[float, float]:
+    """StatsBomb 좌표 → FIFA 미터 좌표 변환."""
+    return round(x / _SB_W * _FIFA_W, 1), round(y / _SB_H * _FIFA_H, 1)
+
+
+def _zone_label(fx: float, fy: float) -> str:
+    """FIFA 미터 좌표 → 피치 구역 이름 (선수가 이해할 수 있는 표현)."""
+    # 가로 구역
+    if fx < 35:
+        x_zone = "수비 진영"
+    elif fx < 70:
+        x_zone = "미드필드"
+    else:
+        x_zone = "공격 진영"
+
+    # 세로 구역
+    if fy < 20:
+        y_zone = "왼쪽 측면"
+    elif fy > 48:
+        y_zone = "오른쪽 측면"
+    else:
+        y_zone = "중앙"
+
+    # 특수 구역 오버라이드
+    if fx > 88.5 and 13.85 < fy < 54.15:
+        return "페널티 박스"
+    if fx > 70 and (fy < 20 or fy > 48):
+        return f"공격 진영 {y_zone}"
+
+    return f"{x_zone} {y_zone}"
+
+
 class LLMService:
     """Ollama 또는 OpenAI 기반 텍스트 생성 서비스.
 
@@ -111,37 +143,51 @@ class LLMService:
             query: recommender가 반환한 query dict
                    {players, ball_pos, carrier_pos, carrier_team}
         """
-        players     = query["players"]
-        ball_pos    = query["ball_pos"]
-        carrier_pos = query["carrier_pos"]
+        players      = query["players"]
+        ball_pos     = query["ball_pos"]
+        carrier_pos  = query["carrier_pos"]
         carrier_team = query["carrier_team"]
 
-        teammate_count = sum(1 for p in players if p["role"] == 1)
-        opponent_count = sum(1 for p in players if p["role"] == -1)
+        ball_fx, ball_fy       = _sb_to_fifa(*ball_pos)
+        carrier_fx, carrier_fy = _sb_to_fifa(*carrier_pos)
+        ball_zone              = _zone_label(ball_fx, ball_fy)
+        carrier_zone           = _zone_label(carrier_fx, carrier_fy)
 
-        ball_px, ball_py     = _sb_to_pct(*ball_pos)
-        carrier_px, carrier_py = _sb_to_pct(*carrier_pos)
+        teammates  = [p for p in players if p["role"] == 1]
+        opponents  = [p for p in players if p["role"] == -1]
 
-        # 피치 구역 계산 (공 위치 기준)
-        if ball_px < 33:
-            zone = "자기 진영 수비 지역"
-        elif ball_px < 67:
-            zone = "미드필드"
-        else:
-            zone = "상대 진영 공격 지역"
+        teammate_lines = "\n".join(
+            f"  - ({round(_sb_to_fifa(p['x'], p['y'])[0], 1)}m, {round(_sb_to_fifa(p['x'], p['y'])[1], 1)}m)"
+            for p in teammates
+        )
+        opponent_lines = "\n".join(
+            f"  - ({round(_sb_to_fifa(p['x'], p['y'])[0], 1)}m, {round(_sb_to_fifa(p['x'], p['y'])[1], 1)}m)"
+            for p in opponents
+        )
 
         prompt = (
-            "당신은 축구 전술 분석 전문가입니다. 아래 경기 데이터를 보고 "
-            "현재 상황을 축구 선수가 이해할 수 있도록 한국어로 한 문장(30자 이내)만 작성하세요. "
-            "설명, 인사, 부가 설명 없이 상황 문장만 출력하세요."
-            "현재 상황에 대해서 전문적으로 설명해줘"
-            "예시: 수비라인이 순간적으로 좁아지며 오른쪽 하프스페이스가 열렸어요. 지금은 압박이 느슨해지는 타이밍입니다.\n\n"
-            f"- 공 위치: 피치 가로 {ball_px}%, 세로 {ball_py}% ({zone})\n"
-            f"- 볼 캐리어 위치: 가로 {carrier_px}%, 세로 {carrier_py}%\n"
-            f"- 캐리어 팀: {'공격팀' if carrier_team == 'a' else '수비팀'}\n"
-            f"- 주변 팀원 수: {teammate_count}명\n"
-            f"- 주변 상대 수: {opponent_count}명\n"
+            "아래는 현재 축구 경기의 선수 배치 데이터입니다. "
+            "이 데이터를 보고 지금 어떤 상황인지를 한국어로 한 문장(50자 이내)만 작성하세요.\n"
+            "조언이나 지시 없이, 지금 경기 상황을 있는 그대로 묘사하는 문장만 출력하세요.\n"
+            "※ 현재는 공격 중인 상황입니다. 피치는 가로 105m, 세로 68m이며 왼쪽(0m)→오른쪽(105m) 방향으로 공격합니다.\n"
+            "※ 볼 캐리어는 이 피드백을 받는 선수 본인입니다.\n"
+            "※ 절대로 '[볼 캐리어 (본인)]', '[팀원]', '[상대]' 같은 레이블을 출력에 포함하지 마세요.\n"
+            "※ 문장만 출력하세요. 레이블, 접두어, 괄호 없이.\n\n"
+            "【출력 예시 — 이 형식과 문체를 참고하세요】\n"
+            "예시 1) 페널티 박스 우측에서 공을 잡은 본인 주위로 상대 2명이 압박하고 있다.\n"
+            "예시 2) 미드필드 중앙에서 볼을 소유한 채 전방 팀원 3명이 넓게 퍼져 있다.\n"
+            "예시 3) 공격 진영 왼쪽 측면에서 본인이 공을 잡았고 골문까지 직선 공간이 열려 있다.\n"
+            "예시 4) 상대 수비 4명이 골문 앞을 막고 있고 팀원은 오른쪽 공간에 위치해 있다.\n\n"
+            f"[볼 캐리어 (본인)]\n"
+            f"  - 위치: ({carrier_fx}m, {carrier_fy}m) → {carrier_zone}\n\n"
+            f"[공 위치]\n"
+            f"  - ({ball_fx}m, {ball_fy}m) → {ball_zone}\n\n"
+            f"[팀원 위치] ({len(teammates)}명)\n"
+            f"{teammate_lines if teammate_lines else '  - 없음'}\n\n"
+            f"[상대 위치] ({len(opponents)}명)\n"
+            f"{opponent_lines if opponent_lines else '  - 없음'}\n"
         )
+        print(f"\n[LLM - situation 프롬프트]\n{prompt}")
         return self._generate(prompt)
 
     def generate_message(self, action_type: str, start: dict, end: dict | None) -> str:
@@ -154,19 +200,37 @@ class LLMService:
             end:   {"x": float, "y": float} | None 액션 목적지 좌표
         """
         type_ko = _TYPE_KO.get(action_type, action_type)
-        start_px, start_py = _sb_to_pct(start["x"], start["y"])
+        start_fx, start_fy = _sb_to_fifa(start["x"], start["y"])
+        start_zone = _zone_label(start_fx, start_fy)
 
-        location_desc = f"피치 가로 {start_px}%, 세로 {start_py}% 지점에서 {type_ko}"
         if end is not None:
-            end_px, end_py = _sb_to_pct(end["x"], end["y"])
-            location_desc += f"하여 가로 {end_px}%, 세로 {end_py}% 지점으로 이동"
+            end_fx, end_fy = _sb_to_fifa(end["x"], end["y"])
+            end_zone = _zone_label(end_fx, end_fy)
+            location_desc = f"{start_zone}에서 {end_zone} 방향으로 {type_ko}"
+        else:
+            location_desc = f"{start_zone}에서 {type_ko}"
 
         prompt = (
-            "당신은 축구 전술 분석 전문가입니다. 아래 추천 플레이를 바탕으로 "
-            "선수에게 전달할 행동 지침을 한국어로 한 문장(50자 이내)만 작성하세요. "
-            "설명, 인사, 부가 설명 없이 지침 문장만 출력하세요."
-            "예시: 수비가 안쪽으로 쏠린 상태라 반대 공간이 비어 있어요. 타이밍에 맞게 수비 사이로 패스를 시도해보세요.\n\n"
+            "당신은 축구 현장 코치입니다. 아래 추천 플레이를 보고 "
+            "볼 캐리어 선수에게 전달할 행동 지침을 한국어로 한 문장(50자 이내)만 작성하세요.\n"
+            "좌표나 숫자 없이, 선수가 바로 이해할 수 있는 현장감 있는 말투로 작성하세요.\n"
+            "※ 이 지침을 받는 선수는 현재 공을 가지고 있는 볼 캐리어 본인입니다.\n"
+            f"반드시 '{type_ko}' 동작에 맞는 내용이어야 합니다.\n"
+            f"※ '슈팅:', '패스:', '드리블:' 같은 동작 이름 접두어를 절대 출력에 포함하지 마세요.\n"
+            "※ 행동 지침 문장만 출력하세요.\n\n"
+            "【출력 예시 — 이 형식과 말투를 참고하세요】\n"
+            "예시(패스): 오른쪽 동료가 열려 있어, 지금 바로 연결해!\n"
+            "예시(슈팅): 골문 왼쪽 구석이 비어 있어, 강하게 때려!\n"
+            "예시(드리블): 상대가 벌어져 있어, 앞으로 치고 들어가!\n"
+            "예시(크로스): 오른쪽 공간으로 올려, 동료가 들어오고 있어!\n\n"
             f"- 추천 액션: {type_ko}\n"
-            f"- 액션 설명: {location_desc}\n"
+            f"- 상황: {location_desc}\n"
         )
-        return self._generate(prompt)
+        print(f"\n[LLM - message 프롬프트]\n{prompt}")
+        result = self._generate(prompt)
+        # 액션 이름 접두어가 붙어 나오는 경우 제거 (예: "슈팅: ...")
+        for ko in _TYPE_KO.values():
+            if result.startswith(f"{ko}:") or result.startswith(f"{ko}: "):
+                result = result[len(ko):].lstrip(": ").strip()
+                break
+        return result

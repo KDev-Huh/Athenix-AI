@@ -97,15 +97,15 @@ class VAEPMerger:
 
         print("[2/5] 전체 경기 VAEP 계산 중...")
         df_vaep = self._build_vaep(games)
-        print(f"      완료 — 총 액션: {len(df_vaep):,}")
+        print(f"      완료 - 총 액션: {len(df_vaep):,}")
 
         print("[3/5] three-sixty 데이터 로드 중...")
         df_360 = self._load_360(games)
-        print(f"      완료 — 행: {len(df_360):,}  이벤트: {df_360['event_uuid'].nunique():,}")
+        print(f"      완료 - 행: {len(df_360):,}  이벤트: {df_360['event_uuid'].nunique():,}")
 
         print("[4/5] VAEP + 360 병합 중...")
         df_merged = self._merge(df_vaep, df_360)
-        print(f"      완료 — 병합 행: {len(df_merged):,}  이벤트: {df_merged['event_id'].nunique():,}")
+        print(f"      완료 - 병합 행: {len(df_merged):,}  이벤트: {df_merged['event_id'].nunique():,}")
 
         print("[5/5] event_id 기준 그룹화 및 저장 중...")
         df_events = self._group_by_event(df_merged)
@@ -180,15 +180,9 @@ class VAEPMerger:
     def _build_vaep(self, games: pd.DataFrame) -> pd.DataFrame:
         """모든 경기의 SPADL 변환 + VAEP 계산 결과를 하나의 DataFrame으로 반환한다.
 
-        is_ltr (공격 방향 정규화):
-            홈팀은 전반(period 1, 3)에 왼쪽→오른쪽(x 증가 방향)으로 공격한다고 간주.
-            - 홈팀 + 홀수 period  → is_ltr = True  (왼→오)
-            - 홈팀 + 짝수 period  → is_ltr = False (오→왼)
-            - 원정팀은 반대
+        StatsBomb은 이벤트 좌표를 공격팀 기준(high x = 상대방 골문)으로 정규화해 저장하므로
+        모든 이벤트는 이미 LTR 방향이다. SPADL 변환 후 원본 StatsBomb 좌표로 복원한다.
         """
-        # game_id → home_team_id 매핑
-        home_lookup = games.set_index("game_id")["home_team_id"].to_dict()
-
         all_vaep = []
         for _, game in tqdm(games.iterrows(), total=len(games), desc="VAEP 계산"):
             gid  = int(game["game_id"])
@@ -204,40 +198,33 @@ class VAEPMerger:
                 # SPADL 내부 변환 두 가지가 복합 적용됨:
                 #  (1) _convert_locations: y축 반전
                 #        y_spadl = field_width - (sb_y / 80) * field_width
-                #        → sb_y 복원: 80 - y_spadl * (80/68)
                 #  (2) _fix_direction_of_play: away팀 x, y 모두 반전
-                #        x_spadl_away = field_length - x_spadl_home
-                #        y_spadl_away = field_width  - y_spadl_home  (= sb_y 복원)
                 #
-                # 결과:
-                #   home팀 x: x_spadl * (120/105) → sb_x           ✅
-                #   home팀 y: 80 - y_spadl * (80/68) → sb_y        ✅
-                #   away팀 x: 120 - x_spadl * (120/105) → sb_x     ✅
-                #   away팀 y: y_spadl * (80/68) → sb_y              ✅
-                is_away = result["team_id"] != htid
+                # 복원 공식:
+                #   home팀 x: x_spadl * (120/105)          → sb_x
+                #   home팀 y: 80 - y_spadl * (80/68)       → sb_y
+                #   away팀 x: 120 - x_spadl * (120/105)    → sb_x
+                #   away팀 y: y_spadl * (80/68)             → sb_y
+                is_away = result["team_id"].astype(np.int64) != np.int64(htid)
 
                 for col in ["start_x", "end_x"]:
-                    result.loc[~is_away, col] = result.loc[~is_away, col] * (120.0 / 105.0)
-                    result.loc[is_away,  col] = 120.0 - result.loc[is_away, col] * (120.0 / 105.0)
-
+                    result[col] = np.where(
+                        is_away,
+                        120.0 - result[col] * (120.0 / 105.0),
+                        result[col] * (120.0 / 105.0),
+                    )
                 for col in ["start_y", "end_y"]:
-                    result.loc[~is_away, col] = 80.0 - result.loc[~is_away, col] * (80.0 / 68.0)
-                    result.loc[is_away,  col] = result.loc[is_away, col] * (80.0 / 68.0)
+                    result[col] = np.where(
+                        is_away,
+                        result[col] * (80.0 / 68.0),
+                        80.0 - result[col] * (80.0 / 68.0),
+                    )
 
                 all_vaep.append(result)
             except Exception as e:
                 warnings.warn(f"game {gid} 건너뜀: {e}")
 
-        df_vaep = pd.concat(all_vaep, ignore_index=True)
-
-        # is_ltr 계산 — 홈팀 + 홀수 period 또는 원정팀 + 짝수 period
-        df_vaep["home_team_id"] = df_vaep["game_id"].map(home_lookup)
-        is_home   = df_vaep["team_id"] == df_vaep["home_team_id"]
-        odd_period = df_vaep["period_id"].isin([1, 3])
-        df_vaep["is_ltr"] = (is_home & odd_period) | (~is_home & ~odd_period)
-        df_vaep = df_vaep.drop(columns=["home_team_id"])
-
-        return df_vaep
+        return pd.concat(all_vaep, ignore_index=True)
 
     def _load_360(self, games: pd.DataFrame) -> pd.DataFrame:
         """대상 경기의 three-sixty freeze frame 데이터를 로드한다."""
@@ -278,7 +265,6 @@ class VAEPMerger:
             "team_id", "player_id", "type_name", "result_name", "bodypart_name",
             "start_x", "start_y", "end_x", "end_y",
             "offensive_value", "defensive_value", "vaep_value",
-            "is_ltr",
         ]
         df_merged = df_360.merge(
             df_vaep[vaep_cols],
@@ -294,28 +280,23 @@ class VAEPMerger:
 
         - actor==True 행 → 이벤트 메타 + carrier_x/y 추출
         - actor==False 행 → freeze_frame JSON 문자열로 직렬화
-        - is_ltr==False 이벤트 → 좌표 반전(x=120-x, y=80-y)으로 공격 방향 정규화
+
+        StatsBomb 좌표는 이미 공격팀 기준(high x = 상대방 골문)으로 정규화되어 있으므로
+        방향 반전 없이 그대로 사용한다.
         """
-        # 캐리어(actor==True) 행에서 이벤트 메타 추출
         actor_cols = [
             "event_id", "match_id", "period_id", "time_seconds", "team_id", "player_id",
             "type_name", "result_name", "bodypart_name",
             "start_x", "start_y", "end_x", "end_y",
             "offensive_value", "defensive_value", "vaep_value",
             "location_x", "location_y",
-            "is_ltr",
         ]
         carrier = (
             df_merged[df_merged["actor"] == True]
             .drop_duplicates("event_id")[actor_cols]
             .rename(columns={"location_x": "carrier_x", "location_y": "carrier_y"})
+            .copy()
         )
-
-        # RTL 이벤트 좌표 반전 — 공격 방향 정규화 (모두 왼→오로)
-        rtl = ~carrier["is_ltr"]
-        for col_x, col_y in [("start_x", "start_y"), ("end_x", "end_y"), ("carrier_x", "carrier_y")]:
-            carrier.loc[rtl, col_x] = 120 - carrier.loc[rtl, col_x]
-            carrier.loc[rtl, col_y] = 80  - carrier.loc[rtl, col_y]
 
         # 비캐리어 선수 → role 인코딩 → freeze_frame JSON
         others = df_merged[df_merged["actor"] == False].copy()
@@ -324,16 +305,10 @@ class VAEPMerger:
             np.where(others["teammate"], 1, -1),
         )
 
-        # RTL 이벤트의 freeze_frame 좌표도 반전
-        rtl_event_ids = set(carrier.loc[rtl, "event_id"])
-        def make_entry(r):
-            x, y = r["location_x"], r["location_y"]
-            if r["event_id"] in rtl_event_ids:
-                x = 120 - x
-                y = 80  - y
-            return {"x": x, "y": y, "role": int(r["role"])}
-
-        others["_entry"] = others.apply(make_entry, axis=1)
+        others["_entry"] = others.apply(
+            lambda r: {"x": r["location_x"], "y": r["location_y"], "role": int(r["role"])},
+            axis=1,
+        )
         freeze = (
             others.groupby("event_id")["_entry"]
             .apply(list)

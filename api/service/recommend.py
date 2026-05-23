@@ -9,9 +9,17 @@ import json
 import os
 import tempfile
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.patches as mpatches
+import matplotlib.pyplot as plt
+
 from api.service.llm import LLMService
 from src.recommendation.soccer_scene_recommender import SoccerSceneRecommender
 from src.recommendation.topview_analyzer import TopViewAnalyzer
+
+# ── [DEBUG] top-k 시각화 저장 경로 (배포 시 이 블록 전체 삭제) ────────────────
+_DEBUG_VIZ_DIR = os.getenv("DEBUG_VIZ_DIR", "debug_topview")
 
 # ── 환경 변수 ────────────────────────────────────────────────────────────────
 DETECTION_MODEL_DIR  = os.getenv("DETECTION_MODEL_DIR",  "models/detection")
@@ -20,6 +28,114 @@ KNN_INDEX_DIR        = os.getenv("KNN_INDEX_DIR",        "models/knn_index")
 CSV_PATH             = os.getenv("CSV_PATH",             "data/StatsBombGithub/processed/vaep_360_merged.csv")
 DETECTION_MODEL_NAME = os.getenv("DETECTION_MODEL_NAME", "soccana_detection_v1.pt")
 KEYPOINTS_MODEL_NAME = os.getenv("KEYPOINTS_MODEL_NAME", "soccernet_keypoints_v1.pt")
+
+
+# ── [DEBUG] top-k 시각화 함수 (배포 시 이 함수 전체 삭제) ────────────────────
+def _debug_visualize_topk(results, query_ball_pos, save_dir: str) -> None:
+    """KNN top-k 결과를 top-view(StatsBomb 좌표) 피치에 시각화해 저장한다.
+
+    각 패널에 추천 장면의 전체 선수(freeze_frame + 캐리어) + 액션 화살표 표시.
+    """
+    import json as _json
+    import numpy as _np
+
+    os.makedirs(save_dir, exist_ok=True)
+    _SB_W, _SB_H = 120.0, 80.0
+
+    _COLOR = {1: "#1E90FF", -1: "#FF4444", 2: "#FFD700"}  # teammate / opponent / GK
+
+    def _draw_pitch(ax):
+        ax.set_facecolor("#3a7d44")
+        ax.set_xlim(0, _SB_W)
+        ax.set_ylim(_SB_H, 0)   # y=0 위, y=80 아래 (StatsBomb 좌표계)
+        ax.set_aspect("equal")
+        # 터치라인
+        ax.plot([0, _SB_W, _SB_W, 0, 0], [0, 0, _SB_H, _SB_H, 0], "w-", lw=1.5)
+        # 센터라인 / 센터서클
+        ax.axvline(60, color="white", lw=1)
+        ax.add_patch(plt.Circle((60, 40), 9.15 * _SB_W / 105, color="white", fill=False, lw=1))
+        # 패널티 박스 (좌/우)
+        pb_w = 16.5 * _SB_W / 105
+        pb_h = 40.32 * _SB_H / 68
+        pb_y = (_SB_H - pb_h) / 2
+        ax.add_patch(mpatches.Rectangle((0,          pb_y), pb_w, pb_h, fill=False, ec="white", lw=1))
+        ax.add_patch(mpatches.Rectangle((_SB_W - pb_w, pb_y), pb_w, pb_h, fill=False, ec="white", lw=1))
+        # 골대 (좌/우)
+        gw = 7.32 * _SB_H / 68
+        gy = (_SB_H - gw) / 2
+        ax.add_patch(mpatches.Rectangle((-2, gy), 2, gw, fill=False, ec="yellow", lw=2))
+        ax.add_patch(mpatches.Rectangle((_SB_W, gy), 2, gw, fill=False, ec="yellow", lw=2))
+
+    n = min(len(results), 3)
+    fig, axes = plt.subplots(1, n, figsize=(8 * n, 7))
+    if n == 1:
+        axes = [axes]
+    fig.patch.set_facecolor("#222")
+
+    for ax, (_, row) in zip(axes, results.head(n).iterrows()):
+        _draw_pitch(ax)
+
+        # ── freeze_frame 선수 전체 표시 ──────────────────────────
+        ff_str = row.get("freeze_frame", None)
+        if ff_str and isinstance(ff_str, str):
+            players = _json.loads(ff_str)
+            for p in players:
+                role  = p.get("role", 0)
+                color = _COLOR.get(role, "#AAAAAA")
+                ax.scatter(p["x"], p["y"], c=color, s=160,
+                           edgecolors="white", linewidths=0.7, zorder=4)
+
+        # ── 캐리어 (별 마커) ──────────────────────────────────────
+        cx, cy = float(row["carrier_x"]), float(row["carrier_y"])
+        ax.scatter(cx, cy, c="white", s=350, marker="*",
+                   edgecolors="black", linewidths=1.0, zorder=6, label="Carrier")
+
+        # ── 공 / 액션 화살표 (start → end) ───────────────────────
+        sx, sy = float(row["start_x"]), float(row["start_y"])
+        ax.scatter(sx, sy, c="#FFD700", s=140, zorder=5, label="Ball (start)")
+
+        ex_val = row.get("end_x", _np.nan)
+        if ex_val == ex_val:   # NaN 체크
+            ex, ey = float(row["end_x"]), float(row["end_y"])
+            ax.annotate(
+                "", xy=(ex, ey), xytext=(sx, sy),
+                arrowprops=dict(arrowstyle="->", color="white", lw=2.5),
+                zorder=7,
+            )
+            ax.scatter(ex, ey, c="orange", s=100, zorder=5, label="Action end")
+
+        # ── 쿼리 공 위치 ──────────────────────────────────────────
+        qx, qy = float(query_ball_pos[0]), float(query_ball_pos[1])
+        ax.scatter(qx, qy, c="red", s=200, marker="*",
+                   edgecolors="white", linewidths=1.0, zorder=8, label="Query ball")
+
+        n_players = len(_json.loads(ff_str)) if (ff_str and isinstance(ff_str, str)) else 0
+        rank = results.index.get_loc(row.name) + 1
+        ax.set_title(
+            f"Rank {rank}  |  {row['type_name']} / {row['result_name']}\n"
+            f"VAEP={row['vaep_value']:.4f}  |  선수 {n_players + 1}명",
+            color="white", fontsize=11,
+        )
+        ax.tick_params(colors="white")
+
+        # 범례
+        legend_items = [
+            mpatches.Patch(fc="#1E90FF", label="Teammate"),
+            mpatches.Patch(fc="#FF4444", label="Opponent"),
+            mpatches.Patch(fc="#FFD700", label="Goalkeeper"),
+            plt.scatter([], [], c="white",  s=200, marker="*", label="Carrier"),
+            plt.scatter([], [], c="#FFD700", s=80, marker="o", label="Ball"),
+            plt.scatter([], [], c="red",    s=150, marker="*", label="Query ball"),
+        ]
+        ax.legend(handles=legend_items, loc="upper left",
+                  fontsize=8, facecolor="#222", labelcolor="white", framealpha=0.8)
+
+    plt.tight_layout()
+    out_path = os.path.join(save_dir, "topk_topview.png")
+    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[DEBUG] top-k 시각화 저장 → {out_path}")
+# ── [DEBUG] 끝 ────────────────────────────────────────────────────────────────
 
 
 class RecommendService:
@@ -79,13 +195,36 @@ class RecommendService:
         query = output["query"]
 
         action_type = top["type_name"]
-        start = {"x": round(float(top["start_x"]), 2), "y": round(float(top["start_y"]), 2)}
-        end   = {"x": round(float(top["end_x"]), 2), "y": round(float(top["end_y"]), 2)} \
-                if "end_x" in top.index else None
+
+        # start = 실제 이미지에서 감지된 공 위치
+        ball_pos = query["ball_pos"]
+        start = {"x": round(float(ball_pos[0]), 2), "y": round(float(ball_pos[1]), 2)}
+
+        # end = KNN 장면의 (carrier → end) 상대 벡터를 쿼리 공 위치에 적용
+        # 절대 좌표를 그대로 쓰면 KNN carrier 위치가 달라 엉뚱한 방향을 가리키는 문제 방지
+        import math as _math
+        _SB_W, _SB_H = 120.0, 80.0
+        if "end_x" in top.index and "carrier_x" in top.index:
+            knn_dx = float(top["end_x"]) - float(top["carrier_x"])
+            knn_dy = float(top["end_y"]) - float(top["carrier_y"])
+            raw_ex = float(ball_pos[0]) + knn_dx
+            raw_ey = float(ball_pos[1]) + knn_dy
+            # 피치 경계 클램핑
+            end = {
+                "x": round(max(0.0, min(_SB_W, raw_ex)), 2),
+                "y": round(max(0.0, min(_SB_H, raw_ey)), 2),
+            }
+        else:
+            end = None
 
         print(f"[RecommendService] type={action_type}")
-        print(f"  start : {start}")
-        print(f"  end   : {end}")
+        print(f"  start (query ball)         : {start}")
+        print(f"  KNN carrier→end offset     : ({knn_dx:.2f}, {knn_dy:.2f})" if end else "  end: None")
+        print(f"  end   (query + offset)     : {end}")
+
+        # ── [DEBUG] top-k top-view 시각화 (배포 시 아래 3줄 삭제) ────────────
+        _debug_visualize_topk(results, ball_pos, _DEBUG_VIZ_DIR)
+        # ── [DEBUG] 끝 ──────────────────────────────────────────────────────
 
         # 픽셀 역변환 — TopViewAnalyzer.sb_to_pixel() 사용
         H            = output["topview_result"]["homography"]

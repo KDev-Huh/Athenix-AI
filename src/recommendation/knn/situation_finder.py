@@ -29,6 +29,7 @@ class SituationFinder:
     _RESULT_COLS = [
         "event_id", "match_id", "type_name", "result_name",
         "start_x", "start_y", "end_x", "end_y", "vaep_value", "distance",
+        "carrier_x", "carrier_y", "freeze_frame",
     ]
 
     ALLOWED_TYPES = {"pass", "shot", "dribble", "cross"}

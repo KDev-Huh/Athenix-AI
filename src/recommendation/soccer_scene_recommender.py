@@ -597,8 +597,8 @@ class SoccerSceneRecommender:
         """
         4-panel 피치 다이어그램을 생성하고 Figure를 반환한다.
 
-        Panel 0   : Query (현재 이미지 상황, solid)
-        Panel 1-3 : Top-1~3 추천 장면 (solid) + 쿼리 오버레이 (hollow)
+        Panel 0   : Query (현재 이미지 상황)
+        Panel 1-3 : Top-1~3 추천 장면 전체 선수 + 액션 화살표 (start→end)
         """
         players     = query["players"]
         ball_pos    = query["ball_pos"]
@@ -615,19 +615,33 @@ class SoccerSceneRecommender:
         self._draw_players(axes[0], players, ball_pos, carrier_pos, solid=True)
         axes[0].set_title("[Query]\n현재 이미지 상황", color="white", fontsize=11)
 
-        # Panels 1-3 — 추천 장면 오버레이
+        # Panels 1-3 — 추천 장면 전체 선수 표시
         for rank, (_, r) in enumerate(results.iterrows(), start=1):
             ax = axes[rank]
             sim_players, sim_ball, sim_carrier = self._get_sim_frame(r["event_id"])
             self._draw_pitch(ax)
-            self._draw_players(ax, players,     ball_pos,  carrier_pos, solid=False)  # 쿼리 (hollow)
-            self._draw_players(ax, sim_players, sim_ball,  sim_carrier, solid=True)   # 추천 장면 (solid)
+            self._draw_players(ax, sim_players, sim_ball, sim_carrier, solid=True)
+
+            # 액션 화살표: 캐리어(start) → end 좌표
+            ex, ey = float(r["end_x"]), float(r["end_y"])
+            sx, sy = float(r["start_x"]), float(r["start_y"])
+            if not (np.isnan(ex) or np.isnan(ey)):
+                ax.annotate(
+                    "", xy=(ex, ey), xytext=(sx, sy),
+                    arrowprops=dict(
+                        arrowstyle="->", color="white",
+                        lw=2.0, connectionstyle="arc3,rad=0.0",
+                    ),
+                    zorder=7,
+                )
+
             subtitle = (
                 f"matches={int(r['match_count'])}" if "match_count" in r.index
                 else f"dist={r['distance']:.1f}"
             )
+            n_players = len(sim_players) + 1  # freeze_frame 인원 + 캐리어
             ax.set_title(
-                f"[Top-{rank}]  {subtitle}\n"
+                f"[Top-{rank}]  {subtitle}  ({n_players}명)\n"
                 f"{r['type_name']} / {r['result_name']}\n"
                 f"VAEP = {r['vaep_value']:.4f}",
                 color="white", fontsize=10,
@@ -638,12 +652,12 @@ class SoccerSceneRecommender:
             mpatches.Patch(fc="#FF4444", label="Opponent"),
             mpatches.Patch(fc="#FFD700", label="Goalkeeper"),
             plt.scatter([], [], c="white",   s=200, marker="*", label="Carrier"),
-            plt.scatter([], [], c="#FFD700", s=80,  marker="o", label="Ball"),
-            mpatches.Patch(fc="none", ec="gray", lw=2, label="Query (hollow)"),
-            mpatches.Patch(fc="#888888",            label="Recommended (filled)"),
+            plt.scatter([], [], c="#FFD700", s=80,  marker="o", label="Ball (start)"),
+            plt.Line2D([0], [0], color="white", lw=2,
+                       marker=">", markersize=7, label="Action (start→end)"),
         ]
         fig.legend(
-            handles=legend_items, loc="lower center", ncol=7,
+            handles=legend_items, loc="lower center", ncol=6,
             facecolor="#222", labelcolor="white", fontsize=9, framealpha=0.9,
         )
         plt.suptitle(
@@ -656,7 +670,7 @@ class SoccerSceneRecommender:
     def _draw_pitch(self, ax) -> None:
         ax.set_facecolor("#4a7c4e")
         ax.set_xlim(0, self._SB_W)
-        ax.set_ylim(0, self._SB_H)
+        ax.set_ylim(self._SB_H, 0)  # y=0이 위(위쪽 터치라인), y=80이 아래 — StatsBomb 좌표계
         ax.set_aspect("equal")
         ax.axvline(60, color="white", lw=1, alpha=0.6)
         ax.add_patch(plt.Circle((60, 40), 9.15, fill=False, ec="white", lw=1, alpha=0.6))
