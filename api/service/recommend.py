@@ -8,6 +8,7 @@ SoccerSceneRecommender + LLMService 를 조합하는 서비스 레이어.
 import json
 import os
 import tempfile
+import time  # ── [TIMING] 삭제 시 제거
 
 import matplotlib
 matplotlib.use("Agg")
@@ -178,14 +179,21 @@ class RecommendService:
             ValueError:   선수 미감지
             LookupError:  유사 장면 없음
         """
+        # ── [TIMING] 전체 시작 (삭제 시 이 줄 제거) ──────────────────────────────
+        _t_total = time.perf_counter()
+
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(image_bytes)
             tmp_path = tmp.name
 
+        # ── [TIMING] 이미지 분석 + KNN 시작 (삭제 시 이 줄 제거) ──────────────
+        _t0 = time.perf_counter()
         try:
             output = self._recommender.zone_recommend(image_path=tmp_path, show_plot=False, is_rtl=is_rtl)
         finally:
             os.unlink(tmp_path)
+        # ── [TIMING] 이미지 분석 + KNN 종료 (삭제 시 이 줄 제거) ──────────────
+        print(f"[TIMING] 이미지 분석 + KNN 검색  : {time.perf_counter() - _t0:.2f}s")
 
         results = output["results"]
         if results.empty:
@@ -201,15 +209,12 @@ class RecommendService:
         start = {"x": round(float(ball_pos[0]), 2), "y": round(float(ball_pos[1]), 2)}
 
         # end = KNN 장면의 (carrier → end) 상대 벡터를 쿼리 공 위치에 적용
-        # 절대 좌표를 그대로 쓰면 KNN carrier 위치가 달라 엉뚱한 방향을 가리키는 문제 방지
-        import math as _math
         _SB_W, _SB_H = 120.0, 80.0
         if "end_x" in top.index and "carrier_x" in top.index:
             knn_dx = float(top["end_x"]) - float(top["carrier_x"])
             knn_dy = float(top["end_y"]) - float(top["carrier_y"])
             raw_ex = float(ball_pos[0]) + knn_dx
             raw_ey = float(ball_pos[1]) + knn_dy
-            # 피치 경계 클램핑
             end = {
                 "x": round(max(0.0, min(_SB_W, raw_ex)), 2),
                 "y": round(max(0.0, min(_SB_H, raw_ey)), 2),
@@ -226,17 +231,34 @@ class RecommendService:
         _debug_visualize_topk(results, ball_pos, _DEBUG_VIZ_DIR)
         # ── [DEBUG] 끝 ──────────────────────────────────────────────────────
 
-        # 픽셀 역변환 — TopViewAnalyzer.sb_to_pixel() 사용
+        # RTL 요청이면 LTR로 뒤집힌 좌표를 다시 원본 RTL 공간으로 복원
+        # (호모그래피 H는 원본 RTL 이미지 기준이므로 픽셀 변환에 RTL 좌표가 필요)
+        if is_rtl:
+            start = {"x": round(_SB_W - start["x"], 2), "y": round(_SB_H - start["y"], 2)}
+            if end is not None:
+                end = {"x": round(_SB_W - end["x"], 2), "y": round(_SB_H - end["y"], 2)}
+            print(f"  [RTL 복원] start={start}  end={end}")
+
+        # ── [TIMING] 픽셀 역변환 시작 (삭제 시 이 줄 제거) ────────────────────
+        _t0 = time.perf_counter()
         H            = output["topview_result"]["homography"]
         image_shape  = output["topview_result"]["image_shape"]
         start_pixel  = TopViewAnalyzer.sb_to_pixel(start["x"], start["y"], H, image_shape)
         end_pixel    = TopViewAnalyzer.sb_to_pixel(end["x"], end["y"], H, image_shape) if end is not None else None
+        # ── [TIMING] 픽셀 역변환 종료 (삭제 시 이 줄 제거) ────────────────────
+        print(f"[TIMING] 픽셀 역변환              : {time.perf_counter() - _t0:.2f}s")
 
         print(f"  start_pixel : {start_pixel}")
         print(f"  end_pixel   : {end_pixel}")
 
-        situation = self._llm.generate_situation(query)
-        message   = self._llm.generate_message(action_type, start, end)
+        # ── [TIMING] LLM 통합 요청 시작 (삭제 시 이 줄 제거) ─────────────────
+        _t0 = time.perf_counter()
+        situation, message = self._llm.generate(query, action_type, start, end)
+        # ── [TIMING] LLM 통합 요청 종료 (삭제 시 이 줄 제거) ─────────────────
+        print(f"[TIMING] LLM 통합 요청 (situation+message) : {time.perf_counter() - _t0:.2f}s")
+
+        # ── [TIMING] 전체 종료 (삭제 시 이 줄 제거) ───────────────────────────
+        print(f"[TIMING] 전체 파이프라인 총 소요시간 : {time.perf_counter() - _t_total:.2f}s")
 
         response = {
             "situation": situation,
