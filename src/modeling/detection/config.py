@@ -5,15 +5,24 @@ DetectionModel / DetectionPredictor 공유 설정 클래스.
 import json
 
 
-DEFAULT_MODEL_TYPE   = "yolov8n.pt"
+DEFAULT_MODEL_TYPE   = "yolov8m.pt"
 DEFAULT_PROJECT_NAME = "runs"
-DEFAULT_RUN_NAME     = "football_players_Soccana_yolov8n"
+DEFAULT_RUN_NAME     = "football_players_Soccana_yolov8m"
 
 DEFAULT_YOLO_PARAMS = dict(
     epochs=50,
     batch=16,
     pretrained=True,
-    optimizer="auto",
+    optimizer="AdamW",
+    lr0=0.001,
+    lrf=0.01,
+    warmup_epochs=3,
+    mosaic=1.0,
+    mixup=0.1,
+    hsv_h=0.015,
+    hsv_s=0.7,
+    hsv_v=0.4,
+    fliplr=0.5,
     verbose=True,
 )
 

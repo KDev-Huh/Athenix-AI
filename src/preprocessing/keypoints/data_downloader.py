@@ -15,7 +15,7 @@ class SoccerNetDataDownloader:
 
     사용 예시:
         downloader = SoccerNetDataDownloader(
-            local_directory=r"C:\\Datasets\\SoccerNet\\Data",
+            local_directory="data/keypoints/external/SoccerNet",
             password="your_soccernet_password",
         )
         downloader.download()
@@ -26,7 +26,7 @@ class SoccerNetDataDownloader:
 
     def __init__(
         self,
-        local_directory: str = r"C:\Datasets\SoccerNet\Data",
+        local_directory: str = "data/keypoints/external/SoccerNet",
         password: str = "",
         splits: list[str] = None,
         tasks: list[str] = None,

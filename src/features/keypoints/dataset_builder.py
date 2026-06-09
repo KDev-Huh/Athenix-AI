@@ -31,8 +31,8 @@ class KeypointsDatasetBuilder:
 
     사용 예시:
         builder = KeypointsDatasetBuilder(
-            data_dir=r"C:\\Datasets\\SoccerNet\\Data\\calibration",
-            output_dir=r"C:\\Datasets\\SoccerNet\\Data\\calibration\\unified_output",
+            data_dir="data/keypoints/external/SoccerNet/calibration",
+            output_dir="data/keypoints/processed/unified_output",
         )
         builder.build()
         # → output_dir/images/{train,valid,test}/

@@ -29,9 +29,9 @@ from src.modeling.keypoints import KeypointsModel, KeypointsConfig
 SOCCERNET_PASSWORD = "<password>"
 
 # 데이터 경로
-LOCAL_DIRECTORY = r"C:\Datasets\SoccerNet\Data"
-DATA_DIR        = r"C:\Datasets\SoccerNet\Data\calibration"
-OUTPUT_DIR      = r"C:\Datasets\SoccerNet\Data\calibration\unified_output"
+LOCAL_DIRECTORY = str(ROOT / "data/keypoints/external/SoccerNet")
+DATA_DIR        = str(ROOT / "data/keypoints/external/SoccerNet/calibration")
+OUTPUT_DIR      = str(ROOT / "data/keypoints/processed/unified_output")
 
 # 이미 완료된 단계는 True 로 설정해 건너뛸 수 있다
 SKIP_DOWNLOAD = False

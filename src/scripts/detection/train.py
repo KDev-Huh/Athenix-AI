@@ -32,20 +32,20 @@ MODEL_DIR  = str(ROOT / "models/detection")
 
 # ── 학습 설정 ─────────────────────────────────────────────────────────
 # 동작 확인용 (epochs=5)
-CONFIG = DetectionConfig(
-    model_type="yolov8n.pt",
-    yolo_params={"epochs": 5, "batch": 16, "device": 0},
-    project_name="runs",
-    run_name="football_players_Soccana_yolov8n",
-)
-
-# 정식 학습용 (주석 해제 후 위 CONFIG 주석 처리)
 # CONFIG = DetectionConfig(
-#     model_type="yolov8n.pt",
-#     yolo_params={"epochs": 50, "batch": 16, "device": 0},
+#     model_type="yolov8m.pt",
+#     yolo_params={"epochs": 5, "batch": 16, "device": 0},
 #     project_name="runs",
-#     run_name="football_players_Soccana_yolov8n",
+#     run_name="football_players_Soccana_yolov8m",
 # )
+
+# 정식 학습용
+CONFIG = DetectionConfig(
+    model_type="yolov8m.pt",
+    yolo_params={"epochs": 50, "batch": 16, "device": 0},
+    project_name="runs",
+    run_name="football_players_Soccana_yolov8m",
+)
 
 # ── 실행 ──────────────────────────────────────────────────────────────
 
