@@ -91,7 +91,8 @@ class DetectionPredictor:
         if self.model is None:
             raise RuntimeError("먼저 load_model()을 호출해 주세요.")
 
-        results = self.model(image_path, conf=conf)
+        device = os.environ.get("ATHENIX_DEVICE", "cpu")
+        results = self.model(image_path, conf=conf, device=device)
         return self._parse_result(results[0])
 
     def predict_batch(self, image_dir: str, conf: float = 0.5) -> List[Dict]:
@@ -108,7 +109,8 @@ class DetectionPredictor:
         if self.model is None:
             raise RuntimeError("먼저 load_model()을 호출해 주세요.")
 
-        results = self.model(image_dir, conf=conf, stream=True)
+        device = os.environ.get("ATHENIX_DEVICE", "cpu")
+        results = self.model(image_dir, conf=conf, stream=True, device=device)
         return [self._parse_result(r) for r in results]
 
     def predict_video(
@@ -155,7 +157,7 @@ class DetectionPredictor:
                 if not ret:
                     break
 
-                results   = self.model(frame, conf=conf, verbose=False)
+                results   = self.model(frame, conf=conf, verbose=False, device=os.environ.get("ATHENIX_DEVICE", "cpu"))
                 annotated = results[0].plot()
 
                 if show:

@@ -103,7 +103,9 @@ class LLMService:
     def _generate(self, prompt: str) -> str:
         """설정된 백엔드로 텍스트를 생성해 반환한다."""
         if LLM_BACKEND == "openai":
+            print(f"[LLMService] 백엔드: OpenAI ({OPENAI_MODEL})")
             return self._generate_openai(prompt)
+        print(f"[LLMService] 백엔드: Ollama ({OLLAMA_MODEL})")
         return self._generate_ollama(prompt)
 
     def _generate_ollama(self, prompt: str) -> str:
@@ -142,7 +144,9 @@ class LLMService:
     def _generate_json(self, prompt: str) -> str:
         """JSON 응답을 보장하는 방식으로 텍스트를 생성한다."""
         if LLM_BACKEND == "openai":
+            print(f"[LLMService] 백엔드: OpenAI ({OPENAI_MODEL})")
             return self._generate_openai(prompt, json_mode=True)
+        print(f"[LLMService] 백엔드: Ollama ({OLLAMA_MODEL})")
         return self._generate_ollama(prompt)
 
     def generate(

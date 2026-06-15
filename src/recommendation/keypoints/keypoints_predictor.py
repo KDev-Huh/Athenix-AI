@@ -123,7 +123,8 @@ class KeypointsPredictor:
             raise RuntimeError("먼저 load_model()을 호출해 주세요.")
 
         imgsz   = self._get_imgsz()
-        results = self.model(image_path, imgsz=imgsz, conf=conf)
+        device = os.environ.get("ATHENIX_DEVICE", "cpu")
+        results = self.model(image_path, imgsz=imgsz, conf=conf, device=device)
         return self._parse_result(results[0])
 
     def predict_batch(self, image_dir: str, conf: float = 0.5) -> List[Dict]:
@@ -141,7 +142,8 @@ class KeypointsPredictor:
             raise RuntimeError("먼저 load_model()을 호출해 주세요.")
 
         imgsz   = self._get_imgsz()
-        results = self.model(image_dir, imgsz=imgsz, conf=conf, stream=True)
+        device = os.environ.get("ATHENIX_DEVICE", "cpu")
+        results = self.model(image_dir, imgsz=imgsz, conf=conf, stream=True, device=device)
 
         return [self._parse_result(r) for r in results]
 
