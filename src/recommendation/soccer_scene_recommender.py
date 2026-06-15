@@ -422,7 +422,7 @@ class SoccerSceneRecommender:
 
         return (
             meta[meta["type_name"].isin(self._ALLOWED_TYPES)]
-            .sort_values(["match_count", "vaep_value"], ascending=[False, False])
+            .sort_values("vaep_value", ascending=False)
             .head(top_k)
             .reset_index(drop=True)
         )
@@ -431,7 +431,7 @@ class SoccerSceneRecommender:
         if results.empty:
             print("유사 장면을 찾지 못했습니다.")
             return
-        print(f"\nTop-{top_k} 추천 장면  (match_count 내림차순 → VAEP 내림차순):")
+        print(f"\nTop-{top_k} 추천 장면  (유사 장면 중 VAEP 내림차순):")
         print(f"  {'Rank':<5} {'Type':<16} {'Result':<12} {'Matches':>7} {'VAEP':>8}")
         print("  " + "-" * 55)
         for rank, (_, r) in enumerate(results.iterrows(), start=1):
