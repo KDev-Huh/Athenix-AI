@@ -29,8 +29,7 @@ KNN_INDEX_DIR        = os.getenv("KNN_INDEX_DIR",        "models/knn_index")
 CSV_PATH             = os.getenv("CSV_PATH",             "data/StatsBombGithub/processed/vaep_360_merged.csv")
 DETECTION_MODEL_NAME = os.getenv("DETECTION_MODEL_NAME", "soccana_detection_v1.pt")
 KEYPOINTS_MODEL_NAME = os.getenv("KEYPOINTS_MODEL_NAME", "soccernet_keypoints_v1.pt")
-ZONE_RADIUS_REL      = float(os.getenv("ZONE_RADIUS_REL", "3.0"))
-ZONE_MIN_MATCHES     = int(os.getenv("ZONE_MIN_MATCHES", "3"))
+KNN_MAX_DISTANCE     = float(os.getenv("KNN_MAX_DISTANCE", "40.0"))
 
 
 # ── [DEBUG] top-k 시각화 함수 (배포 시 이 함수 전체 삭제) ────────────────────
@@ -191,7 +190,7 @@ class RecommendService:
         # ── [TIMING] 이미지 분석 + KNN 시작 (삭제 시 이 줄 제거) ──────────────
         _t0 = time.perf_counter()
         try:
-            output = self._recommender.zone_recommend(image_path=tmp_path, show_plot=False, is_rtl=is_rtl, radius_rel=ZONE_RADIUS_REL, min_matches=ZONE_MIN_MATCHES)
+            output = self._recommender.recommend(image_path=tmp_path, show_plot=False, is_rtl=is_rtl, max_distance=KNN_MAX_DISTANCE)
         finally:
             os.unlink(tmp_path)
         # ── [TIMING] 이미지 분석 + KNN 종료 (삭제 시 이 줄 제거) ──────────────
