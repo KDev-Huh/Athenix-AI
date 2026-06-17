@@ -27,7 +27,11 @@ class SituationIndex:
     """
 
     MAX_PLAYERS = 16
-    VECTOR_DIM  = 2 + MAX_PLAYERS * 3   # 50
+    VECTOR_DIM  = 2 + MAX_PLAYERS * 3 + 2   # 52: 기존 50 + carrier_x_norm + carrier_y_norm
+
+    # carrier 절대 위치 정규화 스케일 (피치 중심 기준, 선수 상대거리와 스케일 맞춤)
+    _CARRIER_X_SCALE = 120.0 / 40.0   # carrier_x → [-40, 40] 범위
+    _CARRIER_Y_SCALE = 80.0  / 40.0   # carrier_y → [-40, 40] 범위
 
     _META_COLS = [
         "event_id", "match_id", "type_name", "result_name",
@@ -109,7 +113,7 @@ class SituationIndex:
     # ── 내부 헬퍼 ─────────────────────────────────────────────────────────
 
     def _vectorize_all(self, df: pd.DataFrame) -> np.ndarray:
-        """전체 이벤트를 (N, 50) float32 행렬로 변환한다."""
+        """전체 이벤트를 (N, 52) float32 행렬로 변환한다."""
         n = len(df)
         V = np.zeros((n, self.VECTOR_DIM), dtype=np.float32)
 
@@ -123,6 +127,10 @@ class SituationIndex:
         V[ei, base]     = dx
         V[ei, base + 1] = dy
         V[ei, base + 2] = role
+
+        # 캐리어 절대 위치 (정규화: 피치 중심 0, 선수 상대거리와 스케일 맞춤)
+        V[:, 50] = ((df["carrier_x"].values - 60.0) / self._CARRIER_X_SCALE).astype(np.float32)
+        V[:, 51] = ((df["carrier_y"].values - 40.0) / self._CARRIER_Y_SCALE).astype(np.float32)
 
         return V
 

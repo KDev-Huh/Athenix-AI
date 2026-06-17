@@ -43,6 +43,13 @@ class SituationFinder:
 
     # ── 공개 메서드 ────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _get_zone(x: float, y: float) -> tuple:
+        """StatsBomb 좌표 → (col, row) 구역 번호. 3열×2행 = 6구역."""
+        col = 0 if x < 40 else (1 if x < 80 else 2)
+        row = 0 if y < 40 else 1
+        return (col, row)
+
     def find(
         self,
         players:      list[dict],
@@ -69,8 +76,8 @@ class SituationFinder:
             max_distance 이내 결과가 없으면 빈 DataFrame 반환
         """
         q = self._vectorize_query(players, ball_pos, carrier_pos)
-        # type 필터링 후에도 top_k 확보를 위해 넉넉하게 후보 탐색
-        n_candidates = min(top_k * 20, len(self._idx.meta))
+        # zone 필터 후 top_k 확보를 위해 넉넉하게 후보 탐색
+        n_candidates = min(top_k * 100, len(self._idx.meta))
 
         dists, js = self._idx.kneighbors(q, n_candidates)
         dists, js = dists[0], js[0]
@@ -78,10 +85,17 @@ class SituationFinder:
         result = self._idx.meta.iloc[js].copy()
         result["distance"] = dists
 
+        # 캐리어 구역 사전 필터 — 같은 피치 구역 내 이벤트만 유지
+        query_zone = self._get_zone(carrier_pos[0], carrier_pos[1])
+        result["_zone"] = result.apply(
+            lambda r: self._get_zone(r["carrier_x"], r["carrier_y"]), axis=1
+        )
+
         filtered = (
             result[
                 (result["distance"] <= max_distance) &
-                (result["type_name"].isin(self.ALLOWED_TYPES))
+                (result["type_name"].isin(self.ALLOWED_TYPES)) &
+                (result["_zone"] == query_zone)
             ]
             .sort_values("vaep_value", ascending=False)
             .head(top_k)
@@ -103,10 +117,11 @@ class SituationFinder:
         carrier_pos: tuple[float, float],
     ) -> np.ndarray:
         """
-        입력 좌표를 50차원 쿼리 벡터로 변환한다.
+        입력 좌표를 52차원 쿼리 벡터로 변환한다.
 
         SituationIndex의 벡터화 방식과 동일한 인코딩을 사용한다:
         - 캐리어 원점, 6시(정남) = 0°, 반시계 증가
+        - [50:52]: 캐리어 절대 위치 (정규화)
         """
         cx, cy = carrier_pos
         v = np.zeros(SituationIndex.VECTOR_DIM, dtype=np.float32)
@@ -132,5 +147,9 @@ class SituationFinder:
         for i, p in enumerate(pts[: SituationIndex.MAX_PLAYERS]):
             b = 2 + i * 3
             v[b], v[b + 1], v[b + 2] = p["dx"], p["dy"], p["role"]
+
+        # 캐리어 절대 위치 (정규화: 피치 중심 0, 선수 상대거리와 스케일 맞춤)
+        v[50] = (cx - 60.0) / SituationIndex._CARRIER_X_SCALE
+        v[51] = (cy - 40.0) / SituationIndex._CARRIER_Y_SCALE
 
         return v

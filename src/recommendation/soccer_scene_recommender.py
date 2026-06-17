@@ -716,8 +716,10 @@ class SoccerSceneRecommender:
     def _get_sim_frame(self, event_id: str) -> tuple:
         """CSV에서 추천 장면의 freeze_frame / ball_pos / carrier_pos를 조회한다."""
         row = self._df[self._df["event_id"] == event_id].iloc[0]
+        ff_raw = row["freeze_frame"]
+        players = json.loads(ff_raw) if isinstance(ff_raw, str) else []
         return (
-            json.loads(row["freeze_frame"]),
+            players,
             (float(row["start_x"]),   float(row["start_y"])),
             (float(row["carrier_x"]), float(row["carrier_y"])),
         )
